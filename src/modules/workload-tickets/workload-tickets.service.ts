@@ -302,7 +302,26 @@ export class WorkloadTicketsService implements OnModuleInit {
       .take(limit);
 
     if (search) {
-      qb.andWhere('(wt.ticket_id ILIKE :search OR site.name ILIKE :search OR site.code ILIKE :search OR purchase_orders.po_number ILIKE :search)', { search: `%${search}%` });
+      const terms = String(search)
+        .split(',')
+        .map((t) => t.trim())
+        .filter((t) => t.length > 0);
+
+      if (terms.length > 0) {
+        qb.andWhere(
+          new Brackets((subQb) => {
+            terms.forEach((term, idx) => {
+              const paramKey = `search_${idx}`;
+              const condition = `(wt.ticket_id ILIKE :${paramKey} OR site.name ILIKE :${paramKey} OR site.code ILIKE :${paramKey} OR purchase_orders.po_number ILIKE :${paramKey})`;
+              if (idx === 0) {
+                subQb.where(condition, { [paramKey]: `%${term}%` });
+              } else {
+                subQb.orWhere(condition, { [paramKey]: `%${term}%` });
+              }
+            });
+          }),
+        );
+      }
     }
 
     if (customer_id) {
@@ -819,7 +838,26 @@ async getUnassignedPos(siteId: number): Promise<any[]> {
       .orderBy('wt.created_at', 'DESC');
 
     if (search) {
-      qb.andWhere('(wt.ticket_id ILIKE :search OR site.name ILIKE :search OR site.code ILIKE :search OR purchase_orders.po_number ILIKE :search)', { search: `%${search}%` });
+      const terms = String(search)
+        .split(',')
+        .map((t) => t.trim())
+        .filter((t) => t.length > 0);
+
+      if (terms.length > 0) {
+        qb.andWhere(
+          new Brackets((subQb) => {
+            terms.forEach((term, idx) => {
+              const paramKey = `search_${idx}`;
+              const condition = `(wt.ticket_id ILIKE :${paramKey} OR site.name ILIKE :${paramKey} OR site.code ILIKE :${paramKey} OR purchase_orders.po_number ILIKE :${paramKey})`;
+              if (idx === 0) {
+                subQb.where(condition, { [paramKey]: `%${term}%` });
+              } else {
+                subQb.orWhere(condition, { [paramKey]: `%${term}%` });
+              }
+            });
+          }),
+        );
+      }
     }
 
     if (customer_id) {

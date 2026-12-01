@@ -84,7 +84,10 @@ export class SiteService {
   }
 
   async findManyWithPagination(paginationOptions: IPaginationOptions) {
-    const data = this.siteRepository.createQueryBuilder('site');
+    const data = this.siteRepository
+      .createQueryBuilder('site')
+      .leftJoinAndSelect('site.sitePO', 'sitePO')
+      .leftJoinAndSelect('sitePO.project', 'project');
 
     if (paginationOptions.search) {
       data.andWhere(

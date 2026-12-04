@@ -1792,6 +1792,34 @@ export class InvoicesService implements OnModuleInit {
     };
   }
 
+  /**
+   * Delete any invoice (Generated or Draft) by invoice_number
+   * Releases the invoice number and locked GR slots for reuse.
+   */
+  async deleteInvoice(invoiceNumber: string) {
+    if (!invoiceNumber || invoiceNumber.trim() === '') {
+      throw new BadRequestException('Nomor invoice tidak boleh kosong.');
+    }
+
+    const cleanNumber = invoiceNumber.trim();
+    const records = await this.invoiceRepository
+      .createQueryBuilder('poi')
+      .where('LOWER(TRIM(poi.invoice_number)) = LOWER(TRIM(:cleanNumber))', { cleanNumber })
+      .getMany();
+
+    if (!records || records.length === 0) {
+      throw new NotFoundException(`Invoice '${cleanNumber}' tidak ditemukan.`);
+    }
+
+    await this.invoiceRepository.remove(records);
+
+    return {
+      message: `Invoice '${cleanNumber}' berhasil dihapus. Nomor invoice dan slot GR terkait telah dibebaskan.`,
+      invoice_number: cleanNumber,
+      deleted_records: records.length,
+    };
+  }
+
   async queueExportInvoices(user: any, query: any): Promise<ExportJob> {
     const job = this.exportJobRepo.create({
       user_id: user?.id,

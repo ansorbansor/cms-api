@@ -129,4 +129,10 @@ export class InvoicesController {
     const data = await this.invoicesService.deleteDraft(invoiceNumber);
     return successResponse(data, data?.message || 'Draft invoice berhasil dihapus');
   }
+
+  @Delete('record')
+  async deleteInvoice(@Query('invoice_number') invoiceNumber: string) {
+    const data = await this.invoicesService.deleteInvoice(invoiceNumber);
+    return successResponse(data, data?.message || 'Invoice berhasil dihapus');
+  }
 }

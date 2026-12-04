@@ -11,7 +11,12 @@ import { PurchaseOrder } from 'src/entities/purchase-order.entity';
 import { Customer } from 'src/entities/customer.entity';
 import { PurchaseOrderInvoice } from 'src/entities/purchase-order-invoice.entity';
 import { POCustomColumn } from 'src/entities/po-custom-column.entity';
+import { ExportJob } from 'src/entities/export-job.entity';
 import moment from 'moment';
+import * as xlsx from 'xlsx';
+import * as async from 'async';
+import * as fs from 'fs';
+import * as path from 'path';
 
 function toRoman(month: number): string {
   const romans = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X', 'XI', 'XII'];
@@ -145,6 +150,8 @@ export function getGrTermPosition(colName?: string, label?: string): number {
 
 @Injectable()
 export class InvoicesService implements OnModuleInit {
+  private exportQueue: async.QueueObject<any>;
+
   constructor(
     @InjectRepository(PurchaseOrder)
     private readonly poRepository: Repository<PurchaseOrder>,
@@ -154,7 +161,18 @@ export class InvoicesService implements OnModuleInit {
     private readonly invoiceRepository: Repository<PurchaseOrderInvoice>,
     @InjectRepository(POCustomColumn)
     private readonly poCustomColumnRepo: Repository<POCustomColumn>,
-  ) {}
+    @InjectRepository(ExportJob)
+    private readonly exportJobRepo: Repository<ExportJob>,
+  ) {
+    this.exportQueue = async.queue(async (jobId: string, callback: any) => {
+      try {
+        await this.processExportJob(jobId);
+        callback();
+      } catch (err) {
+        callback(err);
+      }
+    }, 1);
+  }
 
   async onModuleInit() {
     try {
@@ -1772,5 +1790,201 @@ export class InvoicesService implements OnModuleInit {
       invoice_number: cleanNumber,
       deleted_records: records.length,
     };
+  }
+
+  async queueExportInvoices(user: any, query: any): Promise<ExportJob> {
+    const job = this.exportJobRepo.create({
+      user_id: user?.id,
+      type: 'INVOICES',
+      status: 'PENDING',
+      payload: JSON.stringify(query || {}),
+    });
+    await this.exportJobRepo.save(job);
+    this.exportQueue.push(job.id);
+    return job;
+  }
+
+  private async processExportJob(jobId: string): Promise<void> {
+    const job = await this.exportJobRepo.findOne(jobId);
+    if (!job) return;
+
+    job.status = 'PROCESSING';
+    await this.exportJobRepo.save(job);
+
+    try {
+      const query = JSON.parse(job.payload || '{}');
+      const filePath = await this.generateInvoicesExcelFile(
+        query.status,
+        query.search,
+        query.start_date,
+        query.end_date,
+      );
+
+      job.status = 'COMPLETED';
+      job.file_path = filePath;
+      await this.exportJobRepo.save(job);
+    } catch (err: any) {
+      console.error(`Error processing invoice export job ${jobId}:`, err);
+      job.status = 'FAILED';
+      job.error_message = err?.message || 'Export failed';
+      await this.exportJobRepo.save(job);
+    }
+  }
+
+  async generateInvoicesExcelFile(
+    statusFilter?: string,
+    search?: string,
+    startDate?: string,
+    endDate?: string,
+  ): Promise<string> {
+    const qb = this.invoiceRepository
+      .createQueryBuilder('poi')
+      .leftJoin('poi.po', 'po')
+      .leftJoin('po.customer', 'customer')
+      .leftJoin('po.project', 'project')
+      .leftJoin('po.site', 'site')
+      .select('poi.invoice_number', 'invoice_number')
+      .addSelect('poi.invoice_date', 'invoice_date')
+      .addSelect('poi.invoice_status', 'invoice_status')
+      .addSelect('poi.position', 'position')
+      .addSelect('poi.invoiced_grs', 'invoiced_grs')
+      .addSelect('COALESCE(poi.qty, poi.submit_amount, po.requested_qty, 0)', 'qty')
+      .addSelect('COALESCE(poi.unit_price, po.unit_price, 0)', 'unit_price')
+      .addSelect(
+        'COALESCE(NULLIF(poi.payment_amount, 0), ROUND(COALESCE(poi.unit_price, po.unit_price, 0) * COALESCE(poi.qty, poi.submit_amount, po.requested_qty, 0) * (CASE WHEN poi.position = 2 THEN 0.4 ELSE 0.6 END)), 0)',
+        'payment_amount',
+      )
+      .addSelect('po.po_number', 'po_number')
+      .addSelect('po.line_po_number', 'line_po_number')
+      .addSelect('po.item_code', 'item_code')
+      .addSelect('po.item_description', 'item_description')
+      .addSelect('customer.name', 'customer_name')
+      .addSelect('project.name', 'project_name')
+      .addSelect('site.code', 'site_code')
+      .addSelect('site.name', 'site_name')
+      .where("poi.invoice_number IS NOT NULL AND TRIM(poi.invoice_number) != ''");
+
+    if (statusFilter === 'Generated') {
+      qb.andWhere("(poi.invoice_status IS NULL OR poi.invoice_status != 'Draft')");
+    } else if (statusFilter === 'Draft') {
+      qb.andWhere("poi.invoice_status = 'Draft'");
+    }
+
+    if (startDate && startDate.trim() !== '') {
+      qb.andWhere('poi.invoice_date >= :startDate', { startDate: startDate.trim() });
+    }
+
+    if (endDate && endDate.trim() !== '') {
+      qb.andWhere('poi.invoice_date <= :endDate', { endDate: endDate.trim() });
+    }
+
+    if (search && search.trim() !== '') {
+      const q = `%${search.trim().toLowerCase()}%`;
+      qb.andWhere(
+        '(LOWER(poi.invoice_number) LIKE :search OR LOWER(po.po_number) LIKE :search OR LOWER(customer.name) LIKE :search OR LOWER(po.item_description) LIKE :search OR LOWER(po.item_code) LIKE :search)',
+        { search: q },
+      );
+    }
+
+    qb.orderBy('poi.invoice_date', 'DESC')
+      .addOrderBy('poi.invoice_number', 'ASC')
+      .addOrderBy('po.line_po_number', 'ASC');
+
+    const rows = await qb.getRawMany();
+
+    const detailRows = rows.map((r, index) => ({
+      'No': index + 1,
+      'Invoice Number': r.invoice_number || '-',
+      'Invoice Date': r.invoice_date ? moment(r.invoice_date).format('DD/MM/YYYY') : '-',
+      'Status': r.invoice_status || 'Generated',
+      'Term': Number(r.position) === 2 ? 'Term 2 (40%)' : 'Term 1 (60%)',
+      'PO Number': r.po_number || '-',
+      'Line PO': r.line_po_number || '-',
+      'Item Number': r.item_code || '-',
+      'Item Description': r.item_description || '-',
+      'Site Code': r.site_code || '-',
+      'Site Name': r.site_name || '-',
+      'Customer': r.customer_name || '-',
+      'Project': r.project_name || '-',
+      'Invoiced GRs': r.invoiced_grs || '-',
+      'Qty': Number(r.qty) || 0,
+      'Unit Price': Number(r.unit_price) || 0,
+      'Payment Amount': Number(r.payment_amount) || 0,
+    }));
+
+    const summaryRaw = await this.getInvoiceHistory(undefined, search, startDate, endDate);
+    const filteredSummary = (summaryRaw || []).filter((inv: any) => {
+      const st = inv.invoice_status || 'Generated';
+      if (statusFilter === 'Generated') return st !== 'Draft';
+      if (statusFilter === 'Draft') return st === 'Draft';
+      return true;
+    });
+
+    const summaryRows = filteredSummary.map((inv: any, index: number) => ({
+      'No': index + 1,
+      'Invoice Number': inv.invoice_number || '-',
+      'Invoice Date': inv.invoice_date ? moment(inv.invoice_date).format('DD/MM/YYYY') : '-',
+      'Status': inv.invoice_status || 'Generated',
+      'Term': Number(inv.position) === 2 ? 'Term 2 (40%)' : 'Term 1 (60%)',
+      'PO Number': inv.po_number || '-',
+      'Customer': inv.customer_name || '-',
+      'Project': inv.project_name || '-',
+      'Total Items': Number(inv.line_count) || 0,
+      'Invoiced GRs': inv.invoiced_grs || '-',
+      'Total Payment Amount': Number(inv.payment_amount) || 0,
+    }));
+
+    const wb = xlsx.utils.book_new();
+    const wsDetail = xlsx.utils.json_to_sheet(
+      detailRows.length > 0 ? detailRows : [{ 'Info': 'Tidak ada data invoice' }],
+    );
+    wsDetail['!cols'] = [
+      { wch: 5 },
+      { wch: 24 },
+      { wch: 14 },
+      { wch: 12 },
+      { wch: 15 },
+      { wch: 16 },
+      { wch: 10 },
+      { wch: 18 },
+      { wch: 40 },
+      { wch: 16 },
+      { wch: 24 },
+      { wch: 22 },
+      { wch: 24 },
+      { wch: 22 },
+      { wch: 10 },
+      { wch: 16 },
+      { wch: 18 },
+    ];
+    xlsx.utils.book_append_sheet(wb, wsDetail, 'Invoice Items Detail');
+
+    const wsSummary = xlsx.utils.json_to_sheet(
+      summaryRows.length > 0 ? summaryRows : [{ 'Info': 'Tidak ada data invoice' }],
+    );
+    wsSummary['!cols'] = [
+      { wch: 5 },
+      { wch: 24 },
+      { wch: 14 },
+      { wch: 12 },
+      { wch: 15 },
+      { wch: 16 },
+      { wch: 22 },
+      { wch: 24 },
+      { wch: 12 },
+      { wch: 24 },
+      { wch: 20 },
+    ];
+    xlsx.utils.book_append_sheet(wb, wsSummary, 'Invoice Summary');
+
+    const exportsDir = path.resolve('./exports');
+    if (!fs.existsSync(exportsDir)) {
+      fs.mkdirSync(exportsDir, { recursive: true });
+    }
+    const fileName = `Invoices-${Date.now()}.xlsx`;
+    const filePath = path.join(exportsDir, fileName);
+    xlsx.writeFile(wb, filePath, { compression: true });
+
+    return filePath;
   }
 }

@@ -9,7 +9,9 @@ import {
   UseGuards,
   HttpStatus,
   Req,
+  Res,
 } from '@nestjs/common';
+import { Response } from 'express';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { AuthGuard } from '@nestjs/passport';
 import { InvoicesService } from './invoices.service';
@@ -54,6 +56,23 @@ export class InvoicesController {
   ) {
     const data = await this.invoicesService.getInvoiceHistory(poNumber, search, startDate, endDate);
     return successResponse(data, 'Riwayat invoice berhasil dimuat');
+  }
+
+  @Get('export')
+  async exportInvoicesExcel(
+    @Req() req: any,
+    @Query('status') status?: string,
+    @Query('search') search?: string,
+    @Query('start_date') startDate?: string,
+    @Query('end_date') endDate?: string,
+  ) {
+    const job = await this.invoicesService.queueExportInvoices(req.user, {
+      status,
+      search,
+      start_date: startDate,
+      end_date: endDate,
+    });
+    return successResponse(job, 'Export job queued successfully');
   }
 
   @Get('check-number')

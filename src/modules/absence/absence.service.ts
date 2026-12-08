@@ -939,10 +939,14 @@ export class AbsenceService {
       );
     }
 
-    // 3. Check regular clock in/out
+    // 3. Check regular clock in/out (must filter CLOCK_IN_OUT and non-null clock_in so PostgreSQL NULLS FIRST doesn't pick leave/auto rows)
     const data = await this.absenceRepository
       .createQueryBuilder('absence')
       .where('absence.user_id = :userId', { userId })
+      .andWhere('(absence.absence_type = :clockType OR absence.absence_type IS NULL)', {
+        clockType: AbsenceType.CLOCK_IN_OUT,
+      })
+      .andWhere('absence.clock_in IS NOT NULL')
       .orderBy('absence.clock_in', 'DESC')
       .getOne();
 
@@ -950,6 +954,23 @@ export class AbsenceService {
       return HasAbsenceToday(
         false,
         data,
+        true,
+        false,
+        afterOffice,
+        lateAbsence,
+        null,
+        leaveQuota,
+        pendingTasks.length,
+        unrecordedDays.length,
+      );
+    }
+
+    const clockInDate = moment(data.clock_in).format('YYYY-MM-DD');
+
+    if (clockInDate !== todayDate) {
+      return HasAbsenceToday(
+        false,
+        null,
         true,
         false,
         afterOffice,
@@ -970,23 +991,6 @@ export class AbsenceService {
         afterOffice,
         lateAbsence,
         data.id,
-        leaveQuota,
-        pendingTasks.length,
-        unrecordedDays.length,
-      );
-    }
-
-    const clockInDate = moment(data.clock_in).format('YYYY-MM-DD');
-
-    if (clockInDate !== todayDate) {
-      return HasAbsenceToday(
-        false,
-        data,
-        true,
-        false,
-        afterOffice,
-        lateAbsence,
-        null,
         leaveQuota,
         pendingTasks.length,
         unrecordedDays.length,

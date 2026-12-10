@@ -1,4 +1,4 @@
-import { HttpStatus, Injectable } from '@nestjs/common';
+import { HttpStatus, Injectable, OnModuleInit } from '@nestjs/common';
 import axios from 'axios';
 import { getFlag } from 'src/utils/feature-flags.util';
 import { InjectRepository } from '@nestjs/typeorm';
@@ -25,7 +25,7 @@ import { FilesService } from '../files/files.service';
 import { FilePath } from 'src/utils/enums';
 
 @Injectable()
-export class AbsenceService {
+export class AbsenceService implements OnModuleInit {
   constructor(
     @InjectRepository(Absence)
     private absenceRepository: Repository<Absence>,
@@ -34,6 +34,16 @@ export class AbsenceService {
     private activityLogService: ActivityLogService,
     private fileService: FilesService,
   ) {}
+
+  async onModuleInit() {
+    try {
+      await this.absenceRepository.query(
+        'UPDATE absence SET absence_date = DATE(clock_in) WHERE absence_date IS NULL AND clock_in IS NOT NULL;',
+      );
+    } catch (e) {
+      console.error('Failed to backfill absence_date:', e);
+    }
+  }
 
   private async getKecamatan(lat: any, lng: any): Promise<string> {
     const pLat = parseFloat(lat);
@@ -864,7 +874,10 @@ export class AbsenceService {
       );
     }
 
-    data.orderBy('absence.id', 'DESC');
+    data
+      .orderBy('absence.absence_date', 'DESC', 'NULLS LAST')
+      .addOrderBy('absence.clock_in', 'DESC', 'NULLS LAST')
+      .addOrderBy('absence.id', 'DESC');
 
     const total = await data.getCount();
     paginationOptions.total = total;

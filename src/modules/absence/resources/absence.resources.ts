@@ -118,6 +118,7 @@ export const HasAbsenceToday = (
   leaveQuotaInfo?: any,
   pendingTasksCount?: number,
   unrecordedDaysCount?: number,
+  monthlySummary?: any,
 ): any => {
   return {
     has_absence: hasAbsence,
@@ -136,5 +137,6 @@ export const HasAbsenceToday = (
     leave_quota: leaveQuotaInfo ?? null,
     pending_tasks_count: pendingTasksCount ?? 0,
     unrecorded_days_count: unrecordedDaysCount ?? 0,
+    monthly_summary: monthlySummary ?? null,
   };
 };

@@ -915,10 +915,66 @@ export class AbsenceService {
       .orderBy('absence.id', 'DESC')
       .getOne();
 
-    // 2. Fetch leave quota & task reminders
+    // 2. Fetch leave quota, task reminders, and current month user summary
     const leaveQuota = await this.getLeaveQuota(userId, moment().year());
     const pendingTasks = await this.getMyTasks(userId);
     const unrecordedDays = await this.getUnrecordedDays(userId);
+
+    const monthStart = moment().startOf('month').format('YYYY-MM-DD');
+    const monthEnd = moment().endOf('month').format('YYYY-MM-DD');
+    const monthlyRecords = await this.absenceRepository
+      .createQueryBuilder('absence')
+      .select('absence.absence_type', 'absence_type')
+      .addSelect('absence.status', 'status')
+      .addSelect('absence.late_reason', 'late_reason')
+      .where('absence.user_id = :userId', { userId })
+      .andWhere(
+        new Brackets((qb) => {
+          qb.where(
+            'absence.absence_date >= :monthStart AND absence.absence_date <= :monthEnd',
+            { monthStart, monthEnd },
+          ).orWhere(
+            'absence.clock_in >= :monthStartDt AND absence.clock_in <= :monthEndDt',
+            {
+              monthStartDt: `${monthStart} 00:00:00`,
+              monthEndDt: `${monthEnd} 23:59:59`,
+            },
+          );
+        }),
+      )
+      .getRawMany();
+
+    const userMonthlySummary = {
+      month_label: moment().format('MMMM YYYY'),
+      hadir: 0,
+      tepat_waktu: 0,
+      terlambat: 0,
+      cuti_tahunan: 0,
+      sakit: 0,
+      cuti_khusus: 0,
+      izin_potong_gaji: 0,
+      pending_tasks: pendingTasks.length,
+    };
+
+    for (const r of monthlyRecords) {
+      const t = r.absence_type || AbsenceType.CLOCK_IN_OUT;
+      if (t === AbsenceType.CLOCK_IN_OUT) {
+        userMonthlySummary.hadir++;
+        if (r.late_reason && r.late_reason !== '-') {
+          userMonthlySummary.terlambat++;
+        } else {
+          userMonthlySummary.tepat_waktu++;
+        }
+      } else if (t === AbsenceType.CUTI_TAHUNAN) {
+        userMonthlySummary.cuti_tahunan++;
+      } else if (t === AbsenceType.SAKIT) {
+        userMonthlySummary.sakit++;
+      } else if (t === AbsenceType.CUTI_KHUSUS) {
+        userMonthlySummary.cuti_khusus++;
+      } else if (t === AbsenceType.IZIN_POTONG_GAJI) {
+        userMonthlySummary.izin_potong_gaji++;
+      }
+    }
 
     const currTime = moment().toDate().getHours();
     const afterOffice = currTime >= 16;
@@ -936,6 +992,7 @@ export class AbsenceService {
         leaveQuota,
         pendingTasks.length,
         unrecordedDays.length,
+        userMonthlySummary,
       );
     }
 
@@ -962,6 +1019,7 @@ export class AbsenceService {
         leaveQuota,
         pendingTasks.length,
         unrecordedDays.length,
+        userMonthlySummary,
       );
     }
 
@@ -979,6 +1037,7 @@ export class AbsenceService {
         leaveQuota,
         pendingTasks.length,
         unrecordedDays.length,
+        userMonthlySummary,
       );
     }
 
@@ -994,6 +1053,7 @@ export class AbsenceService {
         leaveQuota,
         pendingTasks.length,
         unrecordedDays.length,
+        userMonthlySummary,
       );
     }
 
@@ -1008,6 +1068,7 @@ export class AbsenceService {
       leaveQuota,
       pendingTasks.length,
       unrecordedDays.length,
+      userMonthlySummary,
     );
   }
 

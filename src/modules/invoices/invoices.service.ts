@@ -594,7 +594,7 @@ export class InvoicesService implements OnModuleInit {
       const savedLines = await savedRecordsQuery.getRawMany();
       for (const sl of savedLines) {
         if (sl.line_po_number && sl.saved_qty !== null && sl.saved_qty !== undefined) {
-          savedQtyByLine.set(String(sl.line_po_number), Number(sl.saved_qty));
+          savedQtyByLine.set(String(sl.line_po_number), Math.round(Number(sl.saved_qty) * 10000) / 10000);
         }
       }
     } catch (e: any) {
@@ -1362,7 +1362,9 @@ export class InvoicesService implements OnModuleInit {
           0
         );
 
+        const lineQty = line.qty !== undefined && line.qty !== null && !isNaN(Number(line.qty)) ? Number(line.qty) : undefined;
         let remainingLineAmount = lineAmount;
+        let remainingLineQty = lineQty;
 
         for (let i = 0; i < activeRows.length; i++) {
           const entry = activeRows[i];
@@ -1370,10 +1372,21 @@ export class InvoicesService implements OnModuleInit {
           const posGrs = entry.grs;
           const invoicedGrsString = posGrs.length > 0 ? posGrs.join(', ') : null;
           const rowQty = entry.qty > 0 ? entry.qty : 1;
-          const lineQty = line.qty !== undefined && line.qty !== null && !isNaN(Number(line.qty)) ? Number(line.qty) : undefined;
-          const rowSavedQty = lineQty !== undefined
-            ? (activeRows.length === 1 ? lineQty : (totalActiveQty > 0 ? Math.round((lineQty * (rowQty / totalActiveQty)) * 100) / 100 : lineQty / activeRows.length))
-            : (entry.qty > 0 ? entry.qty : null);
+
+          let rowSavedQty: number | null = null;
+          if (lineQty !== undefined && remainingLineQty !== undefined) {
+            if (i === activeRows.length - 1) {
+              rowSavedQty = Math.round(remainingLineQty * 10000) / 10000;
+            } else if (totalActiveQty > 0) {
+              rowSavedQty = Math.round((lineQty * (rowQty / totalActiveQty)) * 10000) / 10000;
+              remainingLineQty = Math.round((remainingLineQty - rowSavedQty) * 10000) / 10000;
+            } else {
+              rowSavedQty = Math.round((lineQty / activeRows.length) * 10000) / 10000;
+              remainingLineQty = Math.round((remainingLineQty - rowSavedQty) * 10000) / 10000;
+            }
+          } else {
+            rowSavedQty = entry.qty > 0 ? entry.qty : null;
+          }
 
           let posAmount: number;
           if (i === activeRows.length - 1) {
@@ -1722,7 +1735,7 @@ export class InvoicesService implements OnModuleInit {
             lineQtyMap.set(invNum, {});
           }
           if (lqr.line_po_number && lqr.qty !== null && lqr.qty !== undefined) {
-            lineQtyMap.get(invNum)[String(lqr.line_po_number)] = Number(lqr.qty);
+            lineQtyMap.get(invNum)[String(lqr.line_po_number)] = Math.round(Number(lqr.qty) * 10000) / 10000;
           }
         }
       } catch (e: any) {

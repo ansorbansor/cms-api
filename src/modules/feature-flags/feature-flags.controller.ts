@@ -13,14 +13,19 @@ export class FeatureFlagsController {
     @ApiBearerAuth()
     @UseGuards(AuthGuard('jwt'))
     async getFlags() {
-        return readFeatureFlags();
+        const flags = readFeatureFlags();
+        return {
+            ...flags,
+            openai_api_key: flags.openai_api_key ? '********' : '',
+            litellm_api_key: flags.litellm_api_key ? '********' : '',
+        };
     }
 
     @Patch()
     @ApiBearerAuth()
     @UseGuards(AuthGuard('jwt'))
     async updateFlags(@Request() req) {
-        const body = req.body;
+        const body = { ...(req.body || {}) };
         const user = await this.usersService.findOneFull({ id: req.user.id });
         const isSuperAdmin =
             user?.employeePosition?.grant_all_access === true ||
@@ -31,7 +36,19 @@ export class FeatureFlagsController {
             throw new HttpException('Only Super Admin can change feature flags', HttpStatus.FORBIDDEN);
         }
 
+        if (body.openai_api_key === '********') {
+            delete body.openai_api_key;
+        }
+        if (body.litellm_api_key === '********') {
+            delete body.litellm_api_key;
+        }
+
         writeFeatureFlags(body);
-        return readFeatureFlags();
+        const updated = readFeatureFlags();
+        return {
+            ...updated,
+            openai_api_key: updated.openai_api_key ? '********' : '',
+            litellm_api_key: updated.litellm_api_key ? '********' : '',
+        };
     }
 }

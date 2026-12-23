@@ -8,6 +8,7 @@ import {
   Body,
   UseGuards,
   HttpStatus,
+  HttpException,
   Req,
   Res,
 } from '@nestjs/common';
@@ -15,6 +16,7 @@ import { Response } from 'express';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { AuthGuard } from '@nestjs/passport';
 import { InvoicesService } from './invoices.service';
+import { UsersService } from '../users/users.service';
 import { successResponse } from 'src/utils/responses';
 
 @ApiTags('Invoices')
@@ -22,26 +24,75 @@ import { successResponse } from 'src/utils/responses';
 @UseGuards(AuthGuard('jwt'))
 @Controller({ path: 'invoices', version: '1' })
 export class InvoicesController {
-  constructor(private readonly invoicesService: InvoicesService) {}
+  constructor(
+    private readonly invoicesService: InvoicesService,
+    private readonly usersService: UsersService,
+  ) {}
+
+  private isSuperAdmin(user: any): boolean {
+    return (
+      user?.employeePosition?.grant_all_access === true ||
+      user?.employee_position_id === 1 ||
+      String(user?.employee_position_id) === '1' ||
+      user?.employeePosition?.id === 1 ||
+      String(user?.employeePosition?.id) === '1' ||
+      user?.employee_position_id === 4 ||
+      String(user?.employee_position_id) === '4' ||
+      user?.employeePosition?.id === 4 ||
+      String(user?.employeePosition?.id) === '4'
+    );
+  }
+
+  private async assertInvoiceViewer(req: any) {
+    const user = await this.usersService.findOneFull({ id: req.user?.id });
+    const subRoles = Array.isArray(user?.sub_roles) ? user.sub_roles : [];
+    if (
+      this.isSuperAdmin(user) ||
+      subRoles.includes('invoice_editor') ||
+      subRoles.includes('invoice_viewer')
+    ) {
+      return user;
+    }
+    throw new HttpException(
+      'Forbidden: Requires invoice_viewer or invoice_editor sub-role',
+      HttpStatus.FORBIDDEN,
+    );
+  }
+
+  private async assertInvoiceEditor(req: any) {
+    const user = await this.usersService.findOneFull({ id: req.user?.id });
+    const subRoles = Array.isArray(user?.sub_roles) ? user.sub_roles : [];
+    if (this.isSuperAdmin(user) || subRoles.includes('invoice_editor')) {
+      return user;
+    }
+    throw new HttpException(
+      'Forbidden: Requires invoice_editor sub-role',
+      HttpStatus.FORBIDDEN,
+    );
+  }
 
   @Get('anchor-columns')
-  async getAnchorColumns() {
+  async getAnchorColumns(@Req() req: any) {
+    await this.assertInvoiceViewer(req);
     const data = await this.invoicesService.getAnchorColumns();
     return successResponse(data, 'Daftar kolom sumber anchor penagihan berhasil dimuat');
   }
 
   @Get('gr-columns')
-  async getGrColumns() {
+  async getGrColumns(@Req() req: any) {
+    await this.assertInvoiceViewer(req);
     const data = await this.invoicesService.getAnchorColumns();
     return successResponse(data, 'Daftar kolom sumber anchor penagihan berhasil dimuat');
   }
 
   @Get('eligible-pos')
   async getEligiblePOs(
+    @Req() req: any,
     @Query('search') search?: string,
     @Query('gr_column') grColumn?: string,
     @Query('anchor_column') anchorColumn?: string,
   ) {
+    await this.assertInvoiceViewer(req);
     const col = anchorColumn || grColumn;
     const data = await this.invoicesService.getEligiblePOs(search, col);
     return successResponse(data, 'Daftar PO yang siap di-invoice berhasil dimuat');
@@ -49,11 +100,13 @@ export class InvoicesController {
 
   @Get('history')
   async getInvoiceHistory(
+    @Req() req: any,
     @Query('po_number') poNumber?: string,
     @Query('search') search?: string,
     @Query('start_date') startDate?: string,
     @Query('end_date') endDate?: string,
   ) {
+    await this.assertInvoiceViewer(req);
     const data = await this.invoicesService.getInvoiceHistory(poNumber, search, startDate, endDate);
     return successResponse(data, 'Riwayat invoice berhasil dimuat');
   }
@@ -66,6 +119,7 @@ export class InvoicesController {
     @Query('start_date') startDate?: string,
     @Query('end_date') endDate?: string,
   ) {
+    await this.assertInvoiceViewer(req);
     const job = await this.invoicesService.queueExportInvoices(req.user, {
       status,
       search,
@@ -77,15 +131,18 @@ export class InvoicesController {
 
   @Get('check-number')
   async checkInvoiceNumber(
+    @Req() req: any,
     @Query('invoice_number') invoiceNumber: string,
     @Query('po_number') poNumber?: string,
   ) {
+    await this.assertInvoiceViewer(req);
     const data = await this.invoicesService.checkInvoiceNumber(invoiceNumber, poNumber);
     return successResponse(data, 'Pemeriksaan nomor invoice resmi berhasil');
   }
 
   @Get('preview/:po_number')
   async getInvoicePreview(
+    @Req() req: any,
     @Param('po_number') poNumber: string,
     @Query('invoice_date') invoiceDate?: string,
     @Query('invoice_number') invoiceNumber?: string,
@@ -94,6 +151,7 @@ export class InvoicesController {
     @Query('gr_column') grColumn?: string,
     @Query('anchor_column') anchorColumn?: string,
   ) {
+    await this.assertInvoiceViewer(req);
     const col = anchorColumn || grColumn;
     const data = await this.invoicesService.getInvoicePreview(poNumber, {
       invoice_date: invoiceDate,
@@ -108,6 +166,7 @@ export class InvoicesController {
 
   @Post('save')
   async saveInvoice(@Body() body: any, @Req() req: any) {
+    await this.assertInvoiceEditor(req);
     const userId = req.user?.id;
     const data = await this.invoicesService.saveInvoice({
       ...body,
@@ -119,19 +178,22 @@ export class InvoicesController {
   }
 
   @Delete('draft')
-  async deleteDraft(@Query('invoice_number') invoiceNumber: string) {
+  async deleteDraft(@Req() req: any, @Query('invoice_number') invoiceNumber: string) {
+    await this.assertInvoiceEditor(req);
     const data = await this.invoicesService.deleteDraft(invoiceNumber);
     return successResponse(data, data?.message || 'Draft invoice berhasil dihapus');
   }
 
   @Delete('draft/:invoiceNumber')
-  async deleteDraftParam(@Param('invoiceNumber') invoiceNumber: string) {
+  async deleteDraftParam(@Req() req: any, @Param('invoiceNumber') invoiceNumber: string) {
+    await this.assertInvoiceEditor(req);
     const data = await this.invoicesService.deleteDraft(invoiceNumber);
     return successResponse(data, data?.message || 'Draft invoice berhasil dihapus');
   }
 
   @Delete('record')
-  async deleteInvoice(@Query('invoice_number') invoiceNumber: string) {
+  async deleteInvoice(@Req() req: any, @Query('invoice_number') invoiceNumber: string) {
+    await this.assertInvoiceEditor(req);
     const data = await this.invoicesService.deleteInvoice(invoiceNumber);
     return successResponse(data, data?.message || 'Invoice berhasil dihapus');
   }

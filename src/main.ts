@@ -23,9 +23,24 @@ async function bootstrap() {
 
   const app = await NestFactory.create(AppModule, { bodyParser: false });
 
-  // Increase body parser limit to 50MB to handle large invoice payloads, reports, and batch operations
-  app.use(json({ limit: '50mb' }));
-  app.use(urlencoded({ extended: true, limit: '50mb' }));
+  // HTTP Security Headers
+  const httpAdapter = app.getHttpAdapter();
+  const instance = httpAdapter.getInstance();
+  if (typeof instance?.disable === 'function') {
+    instance.disable('x-powered-by');
+  }
+  app.use((_req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+    res.setHeader('Strict-Transport-Security', 'max-age=15552000; includeSubDomains');
+    next();
+  });
+
+  // Body parser limit (15MB)
+  app.use(json({ limit: '15mb' }));
+  app.use(urlencoded({ extended: true, limit: '15mb' }));
 
   const configService = app.get(ConfigService);
 
@@ -49,16 +64,18 @@ async function bootstrap() {
   app.useGlobalPipes(new ValidationPipe(validationOptions));
   app.useGlobalFilters(new HttpExceptionFilter());
 
-  const options = new DocumentBuilder()
-    .setTitle('API')
-    .setDescription('API docs')
-    .setVersion('1.0')
-    .addBearerAuth();
+  if (process.env.NODE_ENV !== 'production') {
+    const options = new DocumentBuilder()
+      .setTitle('API')
+      .setDescription('API docs')
+      .setVersion('1.0')
+      .addBearerAuth();
 
-  options.setExternalDoc('Postman Collection', '/docs-json');
+    options.setExternalDoc('Postman Collection', '/docs-json');
 
-  const document = SwaggerModule.createDocument(app, options.build());
-  SwaggerModule.setup('docs', app, document);
+    const document = SwaggerModule.createDocument(app, options.build());
+    SwaggerModule.setup('docs', app, document);
+  }
 
   if (process.env.NODE_ENV == 'local') {
     // Listen on all interfaces so Android devices on the same LAN can connect

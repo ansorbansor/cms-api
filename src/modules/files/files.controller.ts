@@ -44,7 +44,19 @@ export class FilesController {
       },
     },
   })
-  @UseInterceptors(FileInterceptor('file'))
+  @UseInterceptors(
+    FileInterceptor('file', {
+      limits: { fileSize: 25 * 1024 * 1024 },
+      fileFilter: (_req, file, cb) => {
+        const forbiddenExts = ['.html', '.htm', '.js', '.mjs', '.php', '.exe', '.sh', '.bat', '.cmd', '.svg'];
+        const original = String(file?.originalname || '').toLowerCase();
+        if (forbiddenExts.some((ext) => original.endsWith(ext))) {
+          return cb(new Error('File type not allowed'), false);
+        }
+        cb(null, true);
+      },
+    }),
+  )
   async uploadFile(@UploadedFile() file, @Request() request) {
     return this.filesService.uploadFile(
       file,
@@ -57,16 +69,20 @@ export class FilesController {
   @Get(':path')
   @ApiParam({ name: 'path', example: 'background.png' })
   async download(@Param('path') pathParam, @Response() response) {
-    let targetPath = pathParam;
+    const pathMod = require('path');
+    const safeName = pathMod.basename(String(pathParam || ''));
+    if (!safeName || safeName.includes('..') || safeName !== String(pathParam || '')) {
+      return response.status(400).send('Invalid file path');
+    }
+    let targetPath = safeName;
 
     let rootDir = './files';
     try {
       const fs = require('fs');
-      const pathMod = require('path');
-      let physicalPath = pathMod.join(process.cwd(), 'files', pathParam);
+      let physicalPath = pathMod.join(process.cwd(), 'files', safeName);
 
       if (!fs.existsSync(physicalPath)) {
-        const uploadPath = pathMod.join(process.cwd(), 'uploads', pathParam);
+        const uploadPath = pathMod.join(process.cwd(), 'uploads', safeName);
         if (fs.existsSync(uploadPath)) {
           rootDir = './uploads';
           physicalPath = uploadPath;
@@ -74,9 +90,9 @@ export class FilesController {
       }
 
       if (!fs.existsSync(physicalPath)) {
-        const fileRecord = await this.filesService.getFiles(pathParam);
+        const fileRecord = await this.filesService.getFiles(safeName);
         if (fileRecord && fileRecord.path) {
-          const actualName = fileRecord.path.split('/').pop();
+          const actualName = pathMod.basename(fileRecord.path);
           if (actualName) targetPath = actualName;
         }
       }

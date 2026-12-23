@@ -28,7 +28,8 @@ export class RolesGuard implements CanActivate {
 
     const request = context.switchToHttp().getRequest();
 
-    const userRolesData = await getManager().query(`
+    const userRolesData = await getManager().query(
+      `
       SELECT r.id, r.name as role_name, r.grant_all_access, ra.menu_access, m.name
       FROM users ur 
       LEFT JOIN employee_positions r 
@@ -38,9 +39,11 @@ export class RolesGuard implements CanActivate {
       LEFT JOIN menus m
         ON ra.menu_id = m.id AND m.deleted_at IS NULL
       WHERE
-      ur.id = ${request.user.id}
+      ur.id = $1
       AND ur.deleted_at IS NULL
-    `);
+    `,
+      [request.user?.id],
+    );
 
     const canAccess = function (data) {
       if (!data || data.length == 0) {
@@ -62,11 +65,6 @@ export class RolesGuard implements CanActivate {
       request.user &&
       userRolesData.some((b) => b && b.grant_all_access == 1)
     ) {
-      return true;
-    }
-
-    // Bypass for Admin Payment (ID 61), SS (ID 8), and RPM
-    if (userRolesData.some((b) => b.id === 61 || b.id === 8 || (b.role_name && b.role_name.toLowerCase() === 'rpm'))) {
       return true;
     }
 

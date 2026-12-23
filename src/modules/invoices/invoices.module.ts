@@ -7,6 +7,7 @@ import { Customer } from 'src/entities/customer.entity';
 import { PurchaseOrderInvoice } from 'src/entities/purchase-order-invoice.entity';
 import { POCustomColumn } from 'src/entities/po-custom-column.entity';
 import { ExportJob } from 'src/entities/export-job.entity';
+import { UsersModule } from '../users/users.module';
 
 @Module({
   imports: [
@@ -17,6 +18,7 @@ import { ExportJob } from 'src/entities/export-job.entity';
       POCustomColumn,
       ExportJob,
     ]),
+    UsersModule,
   ],
   controllers: [InvoicesController],
   providers: [InvoicesService],

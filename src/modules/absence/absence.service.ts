@@ -856,9 +856,15 @@ export class AbsenceService implements OnModuleInit {
     }
 
     if (paginationOptions.status) {
-      data.andWhere('absence.status = :status', {
-        status: paginationOptions.status,
-      });
+      const statuses = String(paginationOptions.status)
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean);
+      if (statuses.length > 1) {
+        data.andWhere('absence.status IN (:...statuses)', { statuses });
+      } else if (statuses.length === 1) {
+        data.andWhere('absence.status = :status', { status: statuses[0] });
+      }
     }
 
     if (paginationOptions.needs_review) {

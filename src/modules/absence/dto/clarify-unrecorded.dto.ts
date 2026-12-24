@@ -11,13 +11,13 @@ export class ClarifyUnrecordedDTO {
 
   @ApiProperty({
     example: 'CUTI_TAHUNAN',
-    enum: ['CUTI_TAHUNAN', 'SAKIT', 'CUTI_KHUSUS'],
-    description: 'Klarifikasi HANYA boleh memilih salah satu dari 3 opsi ini',
+    enum: ['CUTI_TAHUNAN', 'SAKIT', 'CUTI_KHUSUS', 'OTHER'],
+    description: 'Pilihan klarifikasi hari kosong: CUTI_TAHUNAN, SAKIT, CUTI_KHUSUS, atau OTHER',
   })
   @IsNotEmpty({ message: 'Pilihan klarifikasi wajib diisi' })
-  @IsIn(['CUTI_TAHUNAN', 'SAKIT', 'CUTI_KHUSUS'], {
+  @IsIn(['CUTI_TAHUNAN', 'SAKIT', 'CUTI_KHUSUS', 'OTHER'], {
     message:
-      'Pilihan klarifikasi hari kosong HANYA diperbolehkan: CUTI_TAHUNAN, SAKIT, atau CUTI_KHUSUS',
+      'Pilihan klarifikasi hari kosong hanya diperbolehkan: CUTI_TAHUNAN, SAKIT, CUTI_KHUSUS, atau OTHER',
   })
   absence_type: string;
 

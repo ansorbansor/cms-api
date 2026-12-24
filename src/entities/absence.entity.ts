@@ -10,6 +10,7 @@ export enum AbsenceType {
   CUTI_TAHUNAN = 'CUTI_TAHUNAN',
   SAKIT = 'SAKIT',
   CUTI_KHUSUS = 'CUTI_KHUSUS',
+  OTHER = 'OTHER',
 }
 
 export enum AbsenceStatus {

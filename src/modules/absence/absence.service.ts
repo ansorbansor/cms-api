@@ -338,16 +338,27 @@ export class AbsenceService implements OnModuleInit {
     ip: string,
     files: Array<Express.Multer.File>,
   ) {
-    // 1. Strict options validation: ONLY CUTI_TAHUNAN, SAKIT, CUTI_KHUSUS allowed
+    // 1. Options validation: CUTI_TAHUNAN, SAKIT, CUTI_KHUSUS, OTHER allowed
     const allowedTypes = [
       AbsenceType.CUTI_TAHUNAN,
       AbsenceType.SAKIT,
       AbsenceType.CUTI_KHUSUS,
+      AbsenceType.OTHER,
     ];
     if (!allowedTypes.includes(dto.absence_type as AbsenceType)) {
       throw failedResponse(
         HttpStatus.BAD_REQUEST,
-        'Pilihan klarifikasi hari kosong HANYA diperbolehkan: Cuti Tahunan, Sakit, atau Cuti Khusus.',
+        'Pilihan klarifikasi hari kosong hanya diperbolehkan: Cuti Tahunan, Sakit, Cuti Khusus, atau Lain-lain.',
+      );
+    }
+
+    if (
+      dto.absence_type === AbsenceType.OTHER &&
+      (!dto.notes || !dto.notes.trim())
+    ) {
+      throw failedResponse(
+        HttpStatus.UNPROCESSABLE_ENTITY,
+        'Alasan / keterangan wajib diisi untuk kategori Lain-lain.',
       );
     }
 
@@ -429,6 +440,8 @@ export class AbsenceService implements OnModuleInit {
     if (evidenceFileId) {
       status = AbsenceStatus.PENDING_APPROVAL;
       evidenceUploadedAt = new Date();
+    } else if (dto.absence_type === AbsenceType.OTHER) {
+      status = AbsenceStatus.PENDING_APPROVAL;
     }
 
     const deadlineAt = targetMoment
